@@ -1,0 +1,46 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# 测试与缓存
+.pytest_cache/
+.coverage
+htmlcov/
+
+# 临时下载（GeoNames CN.zip 等，约 31 MB，可用 scripts/build_china_index.py 重新生成索引）
+.tmp/
+
+# 编辑器与系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 本地配置（可能含密钥）
+.streamlit/secrets.toml
+
+# 本地生成的报告（demo/ 下的演示文件要入库，README 有引用）
+*_气候图.html
+*_气候报告.html
+!demo/*.html
+!demo/*.png
+
+# EdgeOne 部署元数据（CLI 缓存，约 19 MB）
+web/.edgeone/
+
+# 本地产物 / 个人工作区（含绝对路径与记忆文件）
+output/
+.workbuddy/
+
+# 网页版构建产物（可由 scripts/ 重新生成，勿入库）
+web/standalone.html
+web/pkg/
+web/.env
+
+# 随手截图（含手机状态栏信息）
+Screenshot_*.jpg

@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$title</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 32px; background: #F7F9FC; color: #2D3748;
+    font-family: "Microsoft YaHei", "SimHei", "Noto Sans CJK SC", sans-serif;
+  }
+  .wrap {
+    max-width: 1040px; margin: 0 auto; background: #fff; border-radius: 14px;
+    box-shadow: 0 2px 16px rgba(0,0,0,.06); padding: 28px;
+  }
+  h1 { font-size: 24px; margin: 0 0 6px; }
+  p.sub { color: #718096; margin: 0 0 20px; font-size: 13px; }
+  .cards { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 18px; }
+  .card { background: #F3F7FD; border-radius: 10px; padding: 12px 18px; min-width: 120px; }
+  .card .label { font-size: 12px; color: #718096; }
+  .card .value { font-size: 19px; font-weight: 700; margin-top: 4px; }
+  .chart { border: 1px solid #E5E9F0; border-radius: 10px; overflow: hidden; }
+  .chart svg { display: block; max-width: 100%; height: auto; }
+  h2 { font-size: 15px; margin: 22px 0 10px; color: #2D3748; }
+  .chart + h2 { margin-top: 26px; }
+  .map-wrap { position: relative; }
+  .map-wrap svg { display: block; width: 100%; height: auto; }
+  .map-ctrl { position: absolute; right: 10px; bottom: 10px; display: flex; gap: 6px; }
+  .map-ctrl button {
+    margin: 0; padding: 0; width: 30px; height: 30px; line-height: 1;
+    font-size: 15px; color: #2D3748; background: #FFFFFF;
+    border: 1px solid #DDE3EC; border-radius: 8px;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, .08);
+  }
+  .map-ctrl button:hover { background: #F1F6FC; color: #2D3748; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; margin-top: 18px; }
+  th, td { border-bottom: 1px solid #E5E9F0; padding: 8px 10px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  th { background: #F3F7FD; color: #718096; font-weight: 600; }
+  tbody tr:hover { background: #FAFCFF; }
+  button {
+    background: #4C9BE8; color: #fff; border: 0; border-radius: 8px;
+    padding: 10px 16px; font-size: 14px; cursor: pointer; margin-top: 18px;
+  }
+  button:hover { background: #3A85D0; }
+  .footer { color: #718096; font-size: 12px; margin-top: 18px; line-height: 1.7; }
+  .note { color: #718096; font-size: 12px; line-height: 1.7; margin: 8px 0 0; }
+  .callout {
+    background: #FFF8E6; border: 1px solid #F3D9A4; color: #7A5A12;
+    border-radius: 8px; padding: 10px 14px; font-size: 13px; margin: 0 0 14px;
+  }
+  .station { border: 1px solid #E5E9F0; border-radius: 10px; padding: 12px 14px; }
+  .station-table { margin-top: 10px; font-size: 12px; }
+  .station-table th, .station-table td { padding: 5px 8px; }
+  /* 实测站对照块插在格点主图上方，用浅色底与主图区分 */
+  .station-top {
+    border: 1px solid #E5E9F0; border-radius: 10px; padding: 14px 16px;
+    margin: 0 0 18px; background: #FBFDFF;
+  }
+  .station-top h2 { margin: 0 0 8px; }
+  .station-top .chart { background: #fff; }
+  /* 「下载图表 SVG」贴在各自的图下面，而不是集中堆在报告末尾 */
+  .chart-actions { margin: 8px 0 0; display: flex; gap: 8px; }
+  .chart-actions button { margin: 0; padding: 7px 14px; font-size: 13px; }
+  @media (max-width: 640px) { body { padding: 12px; } .wrap { padding: 16px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>$title</h1>
+  <p class="sub">$subtitle_line</p>
+  <div class="cards">$cards</div>
+  $notice_block
+  <!-- 实测站对照块插这里：在格点主图之上，两个数据源上下并置 -->
+  <div id="stationTopZone"></div>
+  <div class="chart" id="gridChart">$svg</div>
+  <div class="chart-actions">
+    <button type="button" id="svgDownload" data-svg-target="gridChart"
+            data-svg-name="$download_name"
+            onclick="downloadSvg('gridChart', '$download_name')">下载图表 SVG</button>
+  </div>
+  <div id="windZone">$wind_block</div>
+  <table>
+    <thead>
+      <tr><th>月份</th><th>月均温 ℃</th><th>月均最高 ℃</th><th>月均最低 ℃</th><th>月降水 mm</th><th>干湿</th></tr>
+    </thead>
+    <tbody>$table_rows</tbody>
+  </table>
+  <div id="stationZone">$station_block</div>
+  <!-- 位置示意图放在报告最下部：它只是“在哪”的旁证，不该挡住上面的图与表 -->
+  $map_block
+  <div class="footer">$footer</div>
+</div>
+<script>
+function downloadSvg(targetId, fileName) {
+  // 按钮自己带目标 id：主图 gridChart、实测站图 stationChart；
+  // 早期报告没有这些 id 时退回第一个图表，避免点了没反应。
+  const holder = document.getElementById(targetId || 'gridChart')
+    || document.querySelector('.chart');
+  const svg = holder && holder.querySelector('svg');
+  if (!svg) return;
+  const blob = new Blob([svg.outerHTML], { type: 'image/svg+xml;charset=utf-8' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = fileName || "$download_name";
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+</script>
+</body>
+</html>

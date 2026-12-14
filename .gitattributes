@@ -1,0 +1,9 @@
+# 统一换行，避免 Windows 下 autocrlf 把 vendor 里的 .mjs/.js 改成 CRLF
+* text=auto eol=lf
+
+# 二进制资源不要做换行/文本转换
+*.wasm binary
+*.zip  binary
+*.png  binary
+*.jpg  binary
+*.whl  binary

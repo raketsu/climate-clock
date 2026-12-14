@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "climate-clock"
+version = "2.13.0"
+description = "输入城市，查询多年气温/降水气候态并绘制气温降水图"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "climate-clock contributors" }]
+keywords = ["climate", "weather", "open-meteo", "walter-lieth", "climatograph", "china"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Operating System :: OS Independent",
+  "Topic :: Scientific/Engineering :: Atmospheric Science",
+  "Natural Language :: Chinese (Simplified)",
+]
+dependencies = []
+
+[project.optional-dependencies]
+# 中文拼音兜底（本地中文索引已覆盖 1.7 万条地名，拼音仅作补充）
+zh = ["pypinyin>=0.51"]
+# Streamlit 网页版 + matplotlib 高清出图
+web = ["streamlit>=1.30", "matplotlib>=3.7", "pandas>=2.0"]
+# 开发/测试
+dev = ["pytest>=8"]
+all = ["pypinyin>=0.51", "streamlit>=1.30", "matplotlib>=3.7", "pandas>=2.0"]
+
+[project.scripts]
+climate-clock = "climate_clock.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["climate_clock*"]
+
+[tool.setuptools.package-data]
+climate_clock = ["templates/*.html", "data/*.json.gz"]

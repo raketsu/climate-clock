@@ -1,0 +1,14 @@
+# 核心（数据获取/缓存/聚合/中文地名索引/SVG/HTML/CLI）零依赖，仅需 Python 3.10+。
+
+# Streamlit 网页界面与 matplotlib 图表所需：
+streamlit>=1.30.0
+matplotlib>=3.7.0
+pandas>=2.0.0
+
+# 拼音兜底（可选，本地中文索引已覆盖常用地名）：
+# pypinyin>=0.51
+
+# 开发与打包（可选）：
+# setuptools>=77
+# build
+# pytest>=8
