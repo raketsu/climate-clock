@@ -34,8 +34,9 @@ Thumbs.db
 web/.edgeone/
 
 # 本地产物 / 个人工作区（含绝对路径与记忆文件）
-output/
-.workbuddy/
+# 注意：必须写 /output/，否则会连带忽略 climate_clock/output/ 这个源码包
+/output/
+/.workbuddy/
 
 # 网页版构建产物（可由 scripts/ 重新生成，勿入库）
 web/standalone.html
