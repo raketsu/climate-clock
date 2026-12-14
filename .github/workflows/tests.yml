@@ -8,6 +8,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         python-version: ["3.10", "3.12", "3.13"]
     steps:
@@ -16,4 +17,15 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Run unit tests (zero dependency core)
-        run: python -m unittest discover -s tests -v
+        shell: bash
+        run: |
+          set +e
+          python -m unittest discover -s tests -v 2>&1 | tee /tmp/test.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            # 把失败的用例名写进检查注解，便于在 PR / Actions 页面直接定位
+            grep -E "^(FAIL|ERROR): " /tmp/test.log | head -20 | sed 's/^/::error title=unit-test::/' || true
+            grep -E "^(AssertionError|ModuleNotFoundError|ImportError|TypeError|ValueError|KeyError)" /tmp/test.log \
+              | head -10 | sed 's/^/::error title=cause::/' || true
+          fi
+          exit "$rc"
