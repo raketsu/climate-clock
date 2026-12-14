@@ -87,7 +87,7 @@ python scripts/serve_web.py            # 打开 http://127.0.0.1:8765/
 | `web/bridge.py` | Python 侧桥接：主查询 `render(city, start, end)` / `render_at(lat, lon, …)`，按需 `render_wind(…)` 与 `render_station(…)` |
 | `web/pkg/climate_clock.zip` | 脚本生成的核心包（1.7 MB，含 1.7 万个中国地名与世界国界） |
 | `web/vendor/pyodide/` | 自托管的运行时（13 MB，来自 `npm install pyodide`），断网也能加载 |
-| `web/standalone.html` | 单文件版（2.2 MB，内嵌核心包与桥接脚本），双击即可用，不依赖同级目录 |
+| `web/standalone.html` | 单文件版（约 10.8 MB，内嵌核心包、桥接脚本与 Pyodide 运行时），双击即可离线启动，不依赖同级目录与 CDN |
 
 `web/index.html` 需要同级目录里的 `pkg/`、`bridge.py`、`vendor/`，因此**必须通过 HTTP 打开**
 （`python scripts/serve_web.py`）。直接双击会因浏览器拦截模块加载而失败，页面上会给出提示。
@@ -98,9 +98,11 @@ python scripts/serve_web.py            # 打开 http://127.0.0.1:8765/
 python scripts/build_standalone.py     # 生成 web/standalone.html
 ```
 
-单文件版把核心包（base64）与 `bridge.py` 内嵌进 HTML，运行时优先取同目录 `./vendor/pyodide/`，
-取不到就回退 jsDelivr CDN。实测在 `file://` 直接打开、以及“静态服务器只提供这一个文件”
-两种场景下都能完整查询出图（三门 2016–2025，约 14 秒）。
+单文件版把核心包（base64）、`bridge.py` 与 Pyodide 运行时（5 个文件各自 gzip+base64，约 8 MB）
+全部内嵌进 HTML：`file://` 双击即可离线启动（实测约 2.5 秒就绪，零运行时网络请求），
+不再依赖任何 CDN——直连 jsDelivr / unpkg 都不通的网络里也能用。查询取数本身仍需联网访问
+Open-Meteo。想打小包可加 `--no-runtime`（约 2.9 MB），运行时改为联网加载。
+需较新浏览器（支持 `DecompressionStream`：Chrome 80+ / Edge / Safari 16.4+ / Firefox 113+）。
 
 页面上的输入方式与 Streamlit 版一致：
 

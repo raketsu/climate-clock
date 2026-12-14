@@ -38,9 +38,23 @@ const RUNTIMES = [
 const HTTP_PAGE = /^https?:$/.test(location.protocol);
 const IS_FILE = location.protocol === 'file:';
 const EMBEDDED = !!window.__CC_EMBEDDED__;
+
+// 单文件版把运行时也内嵌在 HTML 里（gzip+base64，约 8 MB，解压后 13 MB）。
+// 不依赖任何网络：直连 jsDelivr / unpkg 都不通的网络里，三个镜像全超时，
+// 从文件管理器打开的单文件版就会卡 65 秒再报「无法加载 Pyodide 运行时」。
+// 内嵌那份用伪造源地址 + fetch 钩子 + 动态 import 钩子喂给 Pyodide，见 installEmbeddedRuntime。
+const EMBEDDED_RUNTIME = window.__CC_EMBEDDED_RUNTIME__ || null;
+const CDN_RUNTIMES = RUNTIMES.filter((r) => r.indexURL.startsWith('http'));
+const EMBEDDED_SOURCE = EMBEDDED_RUNTIME
+  ? { label: '内嵌', indexURL: EMBEDDED_RUNTIME.base, entry: 'pyodide.mjs', embedded: true }
+  : null;
+
 // 用手机文件管理器打开时地址是 content://…（安卓）或 file://（桌面），页面没有
 // 同源目录，./vendor/pyodide/ 必然 404——直接跳过，少等一轮。
-const runtimeOrder = HTTP_PAGE ? RUNTIMES : RUNTIMES.filter((r) => r.indexURL.startsWith('http'));
+// http(s) 页面：本地 → 内嵌 → 镜像；文件页面：内嵌 → 镜像。
+const runtimeOrder = HTTP_PAGE
+  ? [RUNTIMES[0], ...(EMBEDDED_SOURCE ? [EMBEDDED_SOURCE] : []), ...CDN_RUNTIMES]
+  : [...(EMBEDDED_SOURCE ? [EMBEDDED_SOURCE] : []), ...CDN_RUNTIMES];
 
 let runtimeLabel = '';
 let bootFailed = false;
@@ -85,6 +99,82 @@ function base64ToBytes(b64) {
   return out;
 }
 
+/** gzip 解压（DecompressionStream：Chrome 80+ / Edge / Safari 16.4+ / Firefox 113+） */
+async function gunzip(bytes) {
+  if (typeof DecompressionStream === 'undefined') {
+    throw new Error('浏览器不支持解压内嵌运行时（缺少 DecompressionStream），请换新版浏览器');
+  }
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+/** 内嵌运行时：把 window.__CC_EMBEDDED_RUNTIME__ 伪装成一个普通的 http 源。
+ * Pyodide 加载文件只走两条路：fetch() 取二进制 / 取 lock，动态 import() 取
+ * pyodide.asm.mjs。前者靠拦截 window.fetch，后者靠打包时把 pyodide.mjs 里那句
+ * import(e) 换成 globalThis.__ccLoadModule(e)（见 scripts/build_standalone.py）。
+ * 伪造的源地址 cc-embedded.invalid 永远不发真实请求——不匹配就原样交给真 fetch。 */
+function installEmbeddedRuntime(rt) {
+  const base = rt.base;
+  const files = rt.files || {};
+  const loaded = new Map(); // name -> Promise<{bytes, type}>
+  const blobUrls = new Map(); // name -> Promise<blobUrl>
+
+  function nameOf(url) {
+    const u = String(url);
+    if (!u.startsWith(base)) return null;
+    return u.slice(base.length).split(/[?#]/)[0];
+  }
+
+  function load(name) {
+    if (!loaded.has(name)) {
+      loaded.set(name, (async () => {
+        const f = files[name];
+        if (!f) throw new Error(`内嵌运行时里缺少 ${name}`);
+        let bytes = base64ToBytes(f.data);
+        if (f.gz) bytes = await gunzip(bytes);
+        return { bytes, type: f.type || 'application/octet-stream' };
+      })());
+    }
+    return loaded.get(name);
+  }
+
+  if (installEmbeddedRuntime.installed) return base;
+  installEmbeddedRuntime.installed = true;
+
+  const realFetch = window.fetch.bind(window);
+  window.fetch = async (input, init) => {
+    // Pyodide 的 browser_getBinaryResponse 传进来的是 URL 对象（只有 .href，没有 .url），
+    // 只判断 string / Request 会漏掉它，结果真的去解析 cc-embedded.invalid 然后超时。
+    const url = typeof input === 'string'
+      ? input
+      : input instanceof URL
+        ? input.href
+        : (input && input.url) || '';
+    const name = nameOf(url);
+    if (name === null) return realFetch(input, init);
+    const { bytes, type } = await load(name);
+    return new Response(bytes, {
+      status: 200,
+      headers: { 'Content-Type': type, 'Content-Length': String(bytes.byteLength) },
+    });
+  };
+
+  globalThis.__ccLoadModule = async (url) => {
+    const name = nameOf(url);
+    if (name === null) return import(url);
+    if (!blobUrls.has(name)) {
+      blobUrls.set(name, (async () => {
+        const { bytes } = await load(name);
+        const text = new TextDecoder('utf-8').decode(bytes);
+        return URL.createObjectURL(new Blob([text], { type: 'text/javascript' }));
+      })());
+    }
+    return import(await blobUrls.get(name));
+  };
+
+  return base;
+}
+
 /** 给 promise 加超时：某些 CDN 会「连上了但不回包」，没有超时就会永远卡住 */
 function withTimeout(promise, ms, label) {
   let timer = null;
@@ -104,21 +194,35 @@ function preferredOrder() {
   } catch (err) {
     // Safari 隐私模式 / content:// 下 localStorage 可能不可用，忽略即可
   }
-  if (!saved) return runtimeOrder;
-  return runtimeOrder.slice().sort((a, b) => (b.label === saved) - (a.label === saved));
+  const order = runtimeOrder.slice();
+  if (saved) order.sort((a, b) => (b.label === saved) - (a.label === saved));
+  // 文件页面（file:// / content://）没有同源目录，内嵌是唯一不依赖网络的源，永远排第一；
+  // http(s) 页面仍让同源 vendor/ 优先（秒开，不用解压 13 MB），按上次结果排。
+  const i = (!HTTP_PAGE && EMBEDDED_SOURCE) ? order.indexOf(EMBEDDED_SOURCE) : -1;
+  if (i > 0) order.unshift(order.splice(i, 1)[0]);
+  return order;
 }
 
-/** 依次尝试本地运行时与各镜像，全部失败才抛错 */
+/** 依次尝试各运行时源（本地 / 内嵌 / 镜像），全部失败才抛错 */
 async function loadRuntime() {
   const failures = [];
   const order = preferredOrder();
   for (const r of order) {
     const t0 = performance.now();
     try {
-      progress(`正在加载 Pyodide 运行时（${r.label}，约 13 MB，首次较慢，之后走缓存）…`);
-      // 入口脚本只有十几 KB，30 秒还不来就换源（手机弱网下 DNS/TLS 握手经常要十几秒）；
-      // wasm 有 9.6 MB，慢网下留足 3 分钟，否则会在下载到一半时被误判失败。
-      const mod = await withTimeout(import(r.indexURL + r.entry), 30000, `${r.label} 入口脚本`);
+      let mod;
+      if (r.embedded) {
+        progress('正在解压内嵌的 Pyodide 运行时（约 13 MB，不走网络）…');
+        installEmbeddedRuntime(EMBEDDED_RUNTIME);
+        mod = await withTimeout(
+          globalThis.__ccLoadModule(r.indexURL + r.entry), 30000, `${r.label} 入口脚本`,
+        );
+      } else {
+        progress(`正在加载 Pyodide 运行时（${r.label}，约 13 MB，首次较慢，之后走缓存）…`);
+        // 入口脚本只有十几 KB，30 秒还不来就换源（手机弱网下 DNS/TLS 握手经常要十几秒）；
+        // wasm 有 9.6 MB，慢网下留足 3 分钟，否则会在下载到一半时被误判失败。
+        mod = await withTimeout(import(r.indexURL + r.entry), 30000, `${r.label} 入口脚本`);
+      }
       const py = await withTimeout(
         mod.loadPyodide({ indexURL: r.indexURL }), 180000, `${r.label} 运行时文件`,
       );
@@ -138,10 +242,14 @@ async function loadRuntime() {
   }
   const hint = HTTP_PAGE
     ? '上面的源都被拦或都不通，请换网络（如关掉代理、用移动数据）后重试。'
-    : `当前页面是用文件管理器直接打开的（地址以 ${location.protocol} 开头），`
-      + '这种方式拿不到同目录的运行时文件，只能走网络镜像；'
-      + '若镜像也不通，请把页面放到任意静态托管（或本地 python scripts/serve_web.py）'
-      + '再用手机浏览器访问，而不是从「下载」文件夹里点开。';
+    : EMBEDDED_SOURCE
+      ? '单文件版已内嵌运行时，仍失败多半是浏览器太旧（不支持 DecompressionStream，'
+        + '无法解压），请换新版 Chrome / Edge / Safari 打开同一个文件。'
+      : `当前页面是用文件管理器直接打开的（地址以 ${location.protocol} 开头），`
+        + '这种方式拿不到同目录的运行时文件，只能走网络镜像；'
+        + '若镜像也不通，请改用 python scripts/build_standalone.py 打出的单文件版'
+        + '（已内嵌运行时，离线可用），或把整个 web/ 目录放到静态托管'
+        + '（或用 python scripts/serve_web.py）再用浏览器访问。';
   throw new Error(`无法加载 Pyodide 运行时（已试 ${order.length} 个源）。`
     + `${failures.join(' / ')}。${hint}`);
 }

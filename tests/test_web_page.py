@@ -94,5 +94,70 @@ class TestRuntimeSources(unittest.TestCase):
             )
 
 
+class TestEmbeddedRuntime(unittest.TestCase):
+    """单文件版默认内嵌 Pyodide 运行时（rule.md §2.4）。
+
+    背景：直连 jsDelivr / unpkg 都不通的网络里三个镜像全超时，从文件管理器双击
+    standalone.html 会卡 65 秒再报「无法加载 Pyodide 运行时」。内嵌后离线可启动。
+    """
+
+    def setUp(self):
+        self.js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        self.build = (ROOT / "scripts" / "build_standalone.py").read_text(encoding="utf-8")
+        self.vendor = ROOT / "web" / "vendor" / "pyodide"
+
+    @staticmethod
+    def _load_build_module():
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "build_standalone", ROOT / "scripts" / "build_standalone.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_app_reads_embedded_runtime(self):
+        self.assertIn("window.__CC_EMBEDDED_RUNTIME__", self.js)
+        # 伪造源的两个钩子：fetch（取二进制/lock）与动态 import（取 asm 模块）
+        self.assertIn("window.fetch = async", self.js)
+        self.assertIn("globalThis.__ccLoadModule", self.js)
+
+    def test_vendor_is_untouched_by_patch(self):
+        """vendor 必须与 npm 包一致；补丁只打在打包时读进内存的文本上。"""
+        raw = (self.vendor / "pyodide.mjs").read_text(encoding="utf-8")
+        mod = self._load_build_module()
+        self.assertEqual(raw.count(mod.PATCH_FROM), 1, "补丁锚点在 vendor 里应恰好出现一次")
+        self.assertNotIn(mod.PATCH_TO, raw, "vendor 里的原文件不应被改过")
+
+    def test_patch_anchor_documented_in_build(self):
+        self.assertIn("PATCH_FROM", self.build)
+        self.assertIn("PATCH_TO", self.build)
+
+    def test_runtime_files_cover_all_five(self):
+        mod = self._load_build_module()
+        names = [name for name, _ in mod.RUNTIME_FILES]
+        self.assertEqual(
+            names,
+            ["pyodide.mjs", "pyodide.asm.mjs", "pyodide.asm.wasm",
+             "python_stdlib.zip", "pyodide-lock.json"],
+        )
+        # wasm 的 MIME 必须对，否则 instantiateStreaming 拒绝
+        mime = dict(mod.RUNTIME_FILES)
+        self.assertEqual(mime["pyodide.asm.wasm"], "application/wasm")
+
+    def test_gzip_base64_roundtrip(self):
+        import base64
+        import gzip
+
+        mod = self._load_build_module()
+        payload = b"Pyodide" * 200
+        encoded = mod._gzip_b64(payload)
+        self.assertEqual(gzip.decompress(base64.b64decode(encoded)), payload)
+
+    def test_default_build_embeds_runtime(self):
+        """不带参数时应内嵌运行时；--no-runtime 才退回纯联网。"""
+        self.assertIn('"--no-runtime" not in argv', self.build)
+
+
 if __name__ == "__main__":
     unittest.main()
