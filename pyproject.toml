@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "climate-clock"
-version = "2.14.0"
+version = "2.15.0"
 description = "输入城市，查询多年气温/降水气候态并绘制气温降水图"
 readme = "README.md"
 requires-python = ">=3.10"

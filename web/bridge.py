@@ -15,7 +15,7 @@ if ROOT not in sys.path:
 os.environ.setdefault("CLIMATE_CACHE_DIR", "/tmp/climate-clock-cache")
 
 from climate_clock import service  # noqa: E402
-from climate_clock.config import model_label, model_mixed  # noqa: E402
+from climate_clock.config import model_label, model_mixed, set_proxy  # noqa: E402
 from climate_clock.models import Location  # noqa: E402
 from climate_clock.output.html import (build_report,  # noqa: E402
                                         render_station_compare)
@@ -431,6 +431,20 @@ def probe(url):
     except Exception as exc:  # noqa: BLE001
         return json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}",
                            "secs": round(time.time() - t0, 1)}, ensure_ascii=False)
+
+
+def set_transport(proxy_base, proxy_first="0"):
+    """前端探测完直连后调用：设置 Open-Meteo 取数通道。
+
+    ``proxy_base`` 为空表示不启用同源转发；``proxy_first="1"`` 表示直连不可达、
+    先走转发。service/api 每次调用都会新建 Settings()，这里设的是运行期默认值，
+    对之后的取数立即生效，不需要重建整个运行时。
+    """
+    first = str(proxy_first).strip().lower() in ("1", "true", "yes", "on")
+    base = str(proxy_base or "").strip()
+    set_proxy(base, first)
+    return json.dumps({"ok": True, "proxy_base": base, "proxy_first": bool(base) and first},
+                      ensure_ascii=False)
 
 
 def diagnose():

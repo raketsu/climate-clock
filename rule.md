@@ -5,7 +5,7 @@
 > **每次改动（改代码、加功能、调文案、换数据源）之前，必须先读本文件**；改动若涉及设计 / 功能 / 规则，必须在**同一次改动内**更新对应章节，并在文末「变更记录」追加一行。
 > 文档与代码冲突时：**以代码实际行为为准**，但必须立刻回来把本文件改对——不允许让两者长期不一致。
 >
-> 当前版本：**v2.14.0** ｜ 测试：**308 项通过** ｜ 单文件产物：`web/standalone.html`（约 10.8 MB，内嵌运行时）
+> 当前版本：**v2.15.0** ｜ 测试：**331 项通过** ｜ 单文件产物：`web/standalone.html`（约 10.8 MB，内嵌运行时）
 
 ---
 
@@ -19,7 +19,7 @@
 
 | 形态 | 入口 | 说明 |
 |---|---|---|
-| **线上站点** | `https://climate-data-quicklook-jjahhnhz.edgeone.run`（EdgeOne Makers，项目 `climate-data-quicklook`） | 由 `web/` 整目录部署，**运行时同源**（`./vendor/pyodide/pyodide.js`），不依赖任何 CDN。域名固定，访问需带上当次部署返回的 `?eo_token=…&eo_time=…` |
+| **线上站点** | `https://climate-data-quicklook-jjahhnhz.edgeone.run`（EdgeOne Makers，项目 `climate-data-quicklook`） | 由 `web/` 整目录部署（含 `edge-functions/`），**运行时同源**（`./vendor/pyodide/pyodide.js`），不依赖任何 CDN；**取数直连优先、同源转发 `/api/om/*` 兜底**。域名固定，访问需带上当次部署返回的 `?eo_token=…&eo_time=…` |
 | 单文件网页 | `web/standalone.html` | 内嵌核心包 zip(base64) + bridge.py + app.js + **Pyodide 运行时**（5 个文件各自 gzip+base64，约 8 MB）。`file://`（含安卓 `content://`）双击即可**离线**启动，首次约 2–3 秒。**发给别人只发这一个文件。** |
 | 多文件网页 | `web/`（`python scripts/serve_web.py`） | 需 HTTP 同源，否则浏览器拦截模块与 `pkg/` 取包 |
 | 命令行 | `python -m climate_clock 北京` | 全功能，含 `--style walter`、`--json`、`--offline` |
@@ -76,6 +76,8 @@
 
 - **禁止顶层静态 `import`**：模块加载一旦失败（`file://`、MIME、路径），整个脚本不执行，页面会永久停在初始文案且无任何提示。必须用 `boot()` 内动态 `import()`，失败落到状态栏。
 - **运行时选择**：`RUNTIMES` = 本地 `./vendor/pyodide/` → Gcore（`gcore.jsdelivr.net`）→ unpkg → jsDelivr 主域，**五个文件（入口脚本 / asm 模块 / `pyodide.asm.wasm` / `python_stdlib.zip` / `pyodide-lock.json`）必须全部取得到**才算成功。加上「内嵌」源后实际顺序：`http(s)` 页面 = 本地 → 内嵌 → 镜像（同源 `vendor/` 秒开，仍优先）；`file://` 与安卓 `content://`（文件管理器打开）没有同源目录 = **内嵌 → 镜像**，且内嵌永远排第一（不受 `localStorage` 里上次记录的镜像影响）。每次成功把源名记进 `localStorage['cc.runtime']`，下次先试它（文件页面的内嵌除外）。入口脚本 30 秒超时、`loadPyodide` 180 秒超时（wasm 9.6 MB，弱网要留足）。
+  - **数据通道（v2.15.0）：直连优先、同源转发兜底**：`app.js` 启动时 `probeDirect()` 用一次 `geocoding?name=Beijing&count=1`（4 秒超时）探测浏览器能否直连 Open-Meteo，再调桥接 `set_transport('/api/om', directOk ? '0' : '1')` 写进 `config.py` 的运行期代理默认值。能直连：直连优先、失败自动再试转发；直连不通（出口丢包或被认证页劫持，非 2xx / 非 JSON 都算不通）：转发优先、直连兜底。`http.py::_request` 按候选通道依次尝试：转发返回 404/405（本地 `serve_web.py`、纯静态托管没有函数）只算这条路不通；上游 4xx 或业务 error 直接抛 `ApiError`，不换通道；两路都失败时报错里写明两路原因。**`file://` / `content://` 没有同源后端**，`PROXY_BASE` 为空，只走直连。页面诊断栏显示「数据通道：…」，转发模式下状态栏写「已改走本站同源转发」。
+  - **同源转发函数**：`web/edge-functions/api/om/[target].js`（EdgeOne V8 边缘函数，随 `web/` 部署）：只接受 GET；只映射 `archive` → `archive-api.open-meteo.com/v1/archive` 与 `geocode` → `geocoding-api.open-meteo.com/v1/search`；参数白名单加正则校验；拒绝跨站 `Origin`；上游 15 秒超时；成功响应给 `Cache-Control`（archive 1 天 / geocode 7 天）并尝试 Cache API；带 `X-Climate-Proxy` 与 `X-Data-Source: Open-Meteo (CC BY 4.0)`。**坑：EdgeOne V8 实测只调 `onRequest`，`export function onRequestGet` 不生效（GET 也进 onRequest），方法判断必须写在 `onRequest` 里。**命令行可用 `CLIMATE_OM_PROXY=https://站点/api/om`（再加 `CLIMATE_OM_PROXY_FIRST=1`）复用同一转发。
   - **单文件版内嵌运行时（v2.14.0 起默认）**：`scripts/build_standalone.py` 把 vendor 里 5 个文件各自 gzip+base64 塞进 HTML（`window.__CC_EMBEDDED_RUNTIME__`，约 8 MB，解压后 13 MB；`--no-runtime` 可打约 2.9 MB 的纯联网包）。`app.js` 用伪造源 `https://cc-embedded.invalid/pyodide/` + 两个钩子喂给 Pyodide：① 拦截 `window.fetch`（注意 Pyodide 的 `browser_getBinaryResponse` 传的是 **URL 对象**，只认 string/Request 会漏，实测会真去解析域名然后 20 秒超时）；② 全局 `__ccLoadModule`（打包时把 `pyodide.mjs` 里 `O=o(async e=>await import(e),"loadScript")` 换成 `globalThis.__ccLoadModule`，`import()` 无法用脚本拦截）。依赖 `DecompressionStream`（Chrome 80+ / Edge / Safari 16.4+ / Firefox 113+），更旧的浏览器会走镜像回退。**vendor 原文件一个字节都不改**，锚点变了打包会直接报错，测试也盯着（`TestEmbeddedRuntime`）。内嵌后单文件版启动**零网络请求**（实测 file:// 2.5–2.7 秒就绪）。
   - **入口脚本按源区分扩展名**（`RUNTIMES[i].entry`）：CDN 用 `pyodide.mjs`；本地用 `pyodide.js`。原因：静态托管（EdgeOne Pages 等）按扩展名猜 Content-Type，`.mjs` 落成 `application/octet-stream`，浏览器直接拒绝动态 `import()`（实测报 `Failed to fetch dynamically imported module`）。`.js` 副本由 `scripts/prepare_vendor.py` 从 `.mjs` 生成（幂等，内部引用一并改成 `pyodide.asm.js`），换 Pyodide 版本时重跑一次即可。
   - **不要用 npmmirror（淘宝源）**：它对 `python_stdlib.zip` 返回 `451`，会白下 9.6 MB wasm 再报 `ExitStatus`（2026-12-13 实测）。
@@ -340,13 +342,13 @@
    python scripts/build_standalone.py
    ```
    **改了 Python 却不重建，页面跑的还是旧代码**——这是本项目最容易犯的错。
-6. 跑测试：`python -m unittest discover -s tests -q`（当前 308 项）。
+6. 跑测试：`python -m unittest discover -s tests -q`（当前 331 项）。
 7. 涉及页面行为时，用无头 Edge + CDP 走一遍真实取数（`.tmp/e2e_station.mjs`），并在交付时提醒用户 **Ctrl+F5 强制刷新**。
 8. **已上线时同步更新线上**（用户要求：本地 `standalone.html` 与线上站点同版）：
    ```bash
    cd web && PAGES_SOURCE=skills edgeone makers deploy --json
    ```
-   返回的 `url`（带 `?eo_token=…&eo_time=…`）要**整条**给用户，截断会 401；项目名 `climate-data-quicklook`，链接固定为 `https://climate-data-quicklook-jjahhnhz.edgeone.run`（域名不变，token 每次重新签发）。
+   返回的 `url`（带 `?eo_token=…&eo_time=…`）要**整条**给用户，截断会 401；项目名 `climate-data-quicklook`，链接固定为 `https://climate-data-quicklook-jjahhnhz.edgeone.run`（域名不变，token 每次重新签发）。`web/edge-functions/` 随 `web/` 一起上传，无需单独部署；部署后要换 cookie 验一下 `/api/om/geocode?name=武汉&count=1&language=zh` 是否 200（响应头带 `X-Climate-Proxy: geocode`）。
 9. **界面控件 / 提示文案变动时，同步用户手册**（教师向）：改 `docs/使用说明-高中地理教师.md`，
    再用 html-to-doc 生成同名 `.docx`（源 HTML 存 `output/manual/`），两份一起交付。
    手册里出现的按钮名、模式名、占位文案、气候型标签必须与页面对得上。
@@ -363,6 +365,8 @@
 - **线上链接是「3 小时临时预览」，不是长效地址**：`…edgeone.run` 必须带 `?eo_token=…&eo_time=…`，网关校验通过后 302 跳裸域名并写 cookie（`Max-Age=10800`），此后靠 cookie 放行。裸域名 / 缺任一参数一律 `401`（`X-EOP-MSG: eo_time missing` / `token missing`，已实测）。到期后在控制台点「预览」重新签发即可，**不必重新部署**；要长期公开只能绑已备案的自定义域名——免费子域名官方就设计成限时预览，无开关。**与「打开次数」无关**：免费版「安全加速请求数 / 流量」均标注不限量（有额度的是 Edge Functions 300 万次/月、Cloud Functions 100 万次/月，本项目纯静态不消耗）。
 - **一次首访的传输基线（实测线上，走同源 vendor）**：约 **8.5 MB / 10 个请求** —— wasm 3.51 MB（brotli 后）、stdlib.zip 2.55 MB、pkg/climate_clock.zip 2.11 MB、asm.js 259 KB、lock 25 KB、bridge.py 19 KB、app.js 11 KB、pyodide.js 7 KB、index.html 4.9 KB。站点 `Cache-Control: public,max-age=0,must-revalidate`，3 小时内再开是 10 个 304（几乎不耗流量但仍计请求）。
 - `web/vendor/`（约 13 MB Pyodide）是否入库未定；Capacitor 真 APK、开源合规文件仍未建。
+- **同源转发只在 http(s) 站点上有**：`file://` / `content://` 打开的单文件版没有 `/api/om`，校园网直连被拦时仍会报网络错误（浏览器同源模型限制）。转发目前**没有按 IP 配额**（KV 绑定未启用），靠参数白名单、同源校验、边缘缓存和 Open-Meteo 自身限额兜底。
+- **EdgeOne V8 边缘函数的 API 取舍**：`onRequestGet` / `onRequestPost` 方法分发实测不生效（一律进 `onRequest`）；没有 `Response.json()`、没有 Node API，响应头用普通对象；`caches.open` 是否真正命中取决于平台，代码里有 `typeof caches` 判断与 try/catch，缺 API 时自动退化为不缓存。
 - **手机 / 平板从「下载」文件夹点开 `standalone.html`**（地址 `content://…` 或 `file://`）：v2.14.0 起单文件版已内嵌运行时，**离线可启动**，不再依赖镜像（实测 file:// 2.5–2.7 秒就绪，0 个运行时网络请求）。仍有限制：① 浏览器需支持 `DecompressionStream`（Chrome 80+ / Edge / Safari 16.4+ / Firefox 113+），过旧的内核解压不了内嵌组件，会退回镜像并大概率失败；② 部分定制内核对 `file://`/`content://` 的 `import()`（含 blob: URL）限制更严，属浏览器安全模型，页面侧无法绕过。兜底仍是：用线上网址 / 任意静态托管 / 本机 `serve_web.py`。
 
 ---
@@ -390,3 +394,4 @@
 | 文档 | 2026-12-13 | 新增教师向《使用说明-高中地理教师》（`docs/*.md` + 同名 `.docx`，源 HTML 在 `output/manual/`）：九节，含「图的读法」「三个易混淆概念」「四个课堂用法」「常见问题」；§9 增第 9 步「界面控件/文案变动要同步手册」 |
 | 文档 | 2026-12-13 | 实测线上鉴权并把手册写准：链接是「3 小时临时预览」（`eo_time+3h` 过期，cookie `Max-Age=10800`），**与打开次数无关**、转发本身不会失效（完整复制带参数即可，地址栏的裸域名必 401）；`docs/使用说明` 第一句与「打不开」条目同步改写，docx 重新生成。§10 补线上鉴权与首访 8.5 MB/10 请求基线 |
 | 2.14.0 | 2026-12-15 | 单文件版**内嵌 Pyodide 运行时**（gzip+base64，约 8 MB）：`file://`/`content://` 双击离线启动（实测 2.5 s、0 个运行时网络请求），修「网页打开时下载组件失败」（三镜像全超时时卡 65 s 报错）；`app.js` 新增 `installEmbeddedRuntime`（fetch 钩子 + `__ccLoadModule`），`build_standalone.py` 默认内嵌（`--no-runtime` 可关）；同步教师手册与测试（308 项） |
+| 2.15.0 | 2026-12-15 | **取数通道直连优先、同源转发兜底**：新增 EdgeOne 边缘函数 `web/edge-functions/api/om/[target].js`（`/api/om/archive|geocode`，GET only、参数白名单、同源校验、15 s 超时、边缘缓存、出处头）；`http.py::_request` 支持双通道回退（直连失败或被劫持非 JSON 时试转发，转发 404/405 视为不可用，双方失败合并报错）；`config.py` 运行期 `set_proxy()` 与 `CLIMATE_OM_PROXY`；`app.js` 启动 4 s 探测直连并显示数据通道；`bridge.py` 增 `set_transport`；新增 23 项测试（共 331 项）；线上实测直连不通时查武汉 3.7 s 经转发出图 |

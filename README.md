@@ -88,6 +88,7 @@ python scripts/serve_web.py            # 打开 http://127.0.0.1:8765/
 | `web/pkg/climate_clock.zip` | 脚本生成的核心包（1.7 MB，含 1.7 万个中国地名与世界国界） |
 | `web/vendor/pyodide/` | 自托管的运行时（13 MB，来自 `npm install pyodide`），断网也能加载 |
 | `web/standalone.html` | 单文件版（约 10.8 MB，内嵌核心包、桥接脚本与 Pyodide 运行时），双击即可离线启动，不依赖同级目录与 CDN |
+| `web/edge-functions/api/om/[target].js` | 同源转发边缘函数：`/api/om/{archive,geocode}` → Open-Meteo，网页探测到直连不通时自动启用 |
 
 `web/index.html` 需要同级目录里的 `pkg/`、`bridge.py`、`vendor/`，因此**必须通过 HTTP 打开**
 （`python scripts/serve_web.py`）。直接双击会因浏览器拦截模块加载而失败，页面上会给出提示。
@@ -103,6 +104,8 @@ python scripts/build_standalone.py     # 生成 web/standalone.html
 不再依赖任何 CDN——直连 jsDelivr / unpkg 都不通的网络里也能用。查询取数本身仍需联网访问
 Open-Meteo。想打小包可加 `--no-runtime`（约 2.9 MB），运行时改为联网加载。
 需较新浏览器（支持 `DecompressionStream`：Chrome 80+ / Edge / Safari 16.4+ / Firefox 113+）。
+
+**取数通道**：网页版（http/https 打开）启动时先探测能否直连 Open-Meteo——能直连就一直直连、失败再试转发；直连不通（部分校园网出口把 open-meteo.com 的 443 丢包）则自动改走本站同源转发 `/api/om/{archive,geocode}`（`web/edge-functions/api/om/[target].js`，随 `web/` 一起部署）。单文件版（`file://` / `content://`）没有同源后端，只能直连。命令行也可复用转发：`CLIMATE_OM_PROXY=https://<站点>/api/om python -m climate_clock 武汉`。
 
 页面上的输入方式与 Streamlit 版一致：
 
