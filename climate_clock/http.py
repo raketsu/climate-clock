@@ -32,65 +32,12 @@ def _fetch_text(full_url, settings):
             raise NetworkError(f"浏览器请求失败: {exc}") from exc
         return raw.decode("utf-8") if isinstance(raw, bytes) else raw
 
-    try:
-        request = Request(full_url, headers={
-            "User-Agent": settings.user_agent,
-            "Accept": "*/*",
-        })
-    except ValueError as exc:
-        # 相对地址在 CPython 的 urllib 里到这里才报错（浏览器里相对地址是合法的）
-        raise NetworkError(f"请求地址不合法（需要完整 URL）：{full_url}") from exc
+    request = Request(full_url, headers={
+        "User-Agent": settings.user_agent,
+        "Accept": "*/*",
+    })
     with urlopen(request, timeout=settings.timeout) as response:
         return response.read().decode("utf-8")
-
-
-def _proxy_target(url, settings):
-    """直连地址 → 同源转发地址（``/api/om/archive`` 或 ``/api/om/geocode``）。
-
-    没配转发（默认）或不认识的地址返回 None，行为与没有转发时完全一致。
-    """
-    base = (settings.proxy_base or "").rstrip("/")
-    if not base:
-        return None
-    name = {settings.geocode_url: "geocode", settings.archive_url: "archive"}.get(url)
-    if name is None:
-        return None
-    return f"{base}/{name}"
-
-
-def _fetch_once(full_url, parse, is_proxy, settings, sleep):
-    """对一个候选地址按 ``settings.retries`` 重试。
-
-    返回 ``(解析结果, None)`` 或 ``(None, 最后一次错误)``；4xx 等"链路已通"的错误
-    直接抛 ApiError，不再重试，也不换通道。
-    """
-    error = None
-    for attempt in range(settings.retries + 1):
-        try:
-            raw = _fetch_text(full_url, settings)
-            return parse(raw), None
-        except ApiError:
-            # 上游业务错误（JSON error 字段）：接口已经回话了，换通道没有意义
-            raise
-        except HTTPError as exc:
-            if 400 <= exc.code < 500 and exc.code not in (408, 429):
-                # 转发路由本身没部署（本地 serve_web.py、静态托管）时是 404/405：
-                # 这不是接口错误，只是这条通道不可用，交回上层去试直连。
-                if is_proxy and exc.code in (404, 405):
-                    return None, NetworkError(f"同源转发不可用（HTTP {exc.code}）")
-                raise ApiError(f"接口返回 HTTP {exc.code} {exc.reason}") from exc
-            error = NetworkError(f"接口返回 HTTP {exc.code} {exc.reason}")
-        except NetworkError as exc:
-            error = exc
-        except ValueError:
-            # 200 但不是 JSON：多半被校园网认证页/网关劫持了，直连时值得再试转发
-            return None, ApiError("接口返回内容不是合法 JSON")
-        except (URLError, TimeoutError, OSError) as exc:
-            reason = getattr(exc, "reason", exc)
-            error = NetworkError(f"网络请求失败: {reason}")
-        if attempt < settings.retries:
-            sleep(settings.backoff * (2 ** attempt))
-    return None, error
 
 
 def _request(url, params, settings=None, parse=None, sleep=time.sleep):
@@ -98,35 +45,32 @@ def _request(url, params, settings=None, parse=None, sleep=time.sleep):
 
     - 4xx（除 408/429）视为不可重试的 ApiError；
     - 5xx、超时、连接失败按 settings.retries 指数退避重试；
-    - JSON 接口里的业务 error 字段直接转为 ApiError；
-    - 配了 ``proxy_base`` 时有两个候选通道：直连 Open-Meteo 与本站同源转发
-      ``/api/om/...``。``proxy_first=False``（默认）先直连、失败再转发；``True``
-      则相反（浏览器探测到直连不通时由桥接置位）。两条都不通时，错误信息里两条
-      通道的原因都会写出来，便于现场判断。
+    - JSON 接口里的业务 error 字段直接转为 ApiError。
     """
     settings = settings or Settings()
-    query = urlencode(params, doseq=True)
-    direct_url = f"{url}?{query}"
-    proxy = _proxy_target(url, settings)
+    full_url = f"{url}?{urlencode(params, doseq=True)}"
+    last_error = None
 
-    candidates = [("direct", direct_url)]
-    if proxy is not None:
-        proxy_url = f"{proxy}?{query}"
-        candidates = ([("proxy", proxy_url), ("direct", direct_url)]
-                      if settings.proxy_first else [("direct", direct_url), ("proxy", proxy_url)])
+    for attempt in range(settings.retries + 1):
+        try:
+            raw = _fetch_text(full_url, settings)
+            return parse(raw)
+        except HTTPError as exc:
+            if 400 <= exc.code < 500 and exc.code not in (408, 429):
+                raise ApiError(f"接口返回 HTTP {exc.code} {exc.reason}") from exc
+            last_error = NetworkError(f"接口返回 HTTP {exc.code} {exc.reason}")
+        except NetworkError as exc:
+            last_error = exc
+        except (URLError, TimeoutError, OSError) as exc:
+            reason = getattr(exc, "reason", exc)
+            last_error = NetworkError(f"网络请求失败: {reason}")
+        except ValueError as exc:
+            raise ApiError("接口返回内容不是合法 JSON") from exc
 
-    errors = {}
-    for kind, full_url in candidates:
-        value, error = _fetch_once(full_url, parse, kind == "proxy", settings, sleep)
-        if error is None:
-            return value
-        errors[kind] = error
+        if attempt < settings.retries:
+            sleep(settings.backoff * (2 ** attempt))
 
-    direct_error = errors.get("direct")
-    proxy_error = errors.get("proxy")
-    if direct_error is not None and proxy_error is not None:
-        raise type(direct_error)(f"{direct_error}（同源转发同样失败：{proxy_error}）")
-    raise direct_error or proxy_error or NetworkError("网络请求失败")
+    raise last_error or NetworkError("网络请求失败")
 
 
 def _parse_json(raw):

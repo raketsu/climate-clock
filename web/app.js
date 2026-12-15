@@ -56,58 +56,6 @@ const runtimeOrder = HTTP_PAGE
   ? [RUNTIMES[0], ...(EMBEDDED_SOURCE ? [EMBEDDED_SOURCE] : []), ...CDN_RUNTIMES]
   : [...(EMBEDDED_SOURCE ? [EMBEDDED_SOURCE] : []), ...CDN_RUNTIMES];
 
-// 数据通道：浏览器直连 Open-Meteo 优先；探测到直连不通（部分校园网出口把
-// open-meteo.com 的 443 丢包）时改走本站同源转发 /api/om/*（EdgeOne 边缘函数，
-// 源码 web/edge-functions/api/om/[target].js）。file:///content:// 页面没有同源
-// 后端，PROXY_BASE 为空，只走直连。
-const DIRECT_GEOCODE = 'https://geocoding-api.open-meteo.com/v1/search';
-const PROXY_BASE = HTTP_PAGE ? '/api/om' : '';
-let transportLabel = '直连 Open-Meteo';
-let proxyFirst = false;
-
-/** 探测浏览器能否直连 Open-Meteo：4 秒内拿到合法 JSON 算通。
- * 只发 1 次 count=1 的最小请求（算 1 次免费调用），换来的是校园网里不用先白等
- * 60 秒超时；被认证页劫持（非 2xx 或不是 JSON）也算不通。 */
-async function probeDirect(timeoutMs = 4000) {
-  const ctrl = typeof AbortController === 'undefined' ? null : new AbortController();
-  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
-  try {
-    const resp = await fetch(`${DIRECT_GEOCODE}?name=Beijing&count=1&language=en`, {
-      cache: 'no-store',
-      signal: ctrl ? ctrl.signal : undefined,
-    });
-    if (!resp.ok) return false;
-    const data = await resp.json();
-    return !!(data && Array.isArray(data.results));
-  } catch (err) {
-    return false;
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
-/** 把探测结果交给 Python 桥接（set_transport）。直连通：直连优先、转发兜底；
- * 直连不通：转发优先、直连兜底。两者都配着，网络中途变了也能自愈。 */
-async function setupTransport(pyodide, probe) {
-  const directOk = await probe;
-  if (!PROXY_BASE) {
-    transportLabel = '直连 Open-Meteo';
-    return;
-  }
-  proxyFirst = !directOk;
-  try {
-    const setter = pyodide.globals.get('set_transport');
-    setter(PROXY_BASE, directOk ? '0' : '1');
-  } catch (err) {
-    console.warn('[climate-clock] 设置取数通道失败', err);
-  }
-  transportLabel = directOk
-    ? '直连 Open-Meteo（失败时自动转本站同源转发）'
-    : '本站同源转发（直连 Open-Meteo 不可达）';
-  console.info(`[climate-clock] 直连探测：${directOk ? '可用' : '不可用'}，`
-    + `取数通道：${transportLabel}`);
-}
-
 let runtimeLabel = '';
 let bootFailed = false;
 
@@ -358,9 +306,6 @@ async function boot() {
     return;
   }
 
-  // 只有 http(s) 页面才有同源转发可探测；探测与运行时加载并行，不额外占用启动时间
-  const directProbe = PROXY_BASE ? probeDirect() : Promise.resolve(true);
-
   try {
     const pyodide = await loadRuntime();
 
@@ -380,23 +325,18 @@ async function boot() {
     renderLocFn = pyodide.globals.get('render_location');
     const diag = JSON.parse(pyodide.globals.get('diagnose')());
 
-    progress('正在检测数据通道（直连 Open-Meteo / 本站同源转发）…');
-    await setupTransport(pyodide, directProbe);
-
     $('diag').textContent =
       `Python ${diag.python} · ${diag.platform} · ` +
       `${diag.china_places.toLocaleString()} 个中国地名 / ` +
       `${diag.world_places.toLocaleString()} 个境外城镇 / ` +
       `${diag.world_countries} 个国家 · ` +
-      `运行时取自${runtimeLabel} · 数据通道：${transportLabel}`;
+      `运行时取自${runtimeLabel}`;
 
     $('go').disabled = false;
     $('go').textContent = '生成气候图';
     $('periodNote').textContent = `${START_YEAR}–${END_YEAR}`;
     bootFailed = false;
-    stopProgress(proxyFirst
-      ? '就绪。当前网络直连 Open-Meteo 不通，数据请求已改走本站同源转发。'
-      : '就绪。数据请求会从你的浏览器直接发往 Open-Meteo。', 'ok');
+    stopProgress('就绪。数据请求会从你的浏览器直接发往 Open-Meteo。', 'ok');
   } catch (err) {
     console.error('[climate-clock] 初始化失败', err);
     stopProgress(`初始化失败：${(err && err.message) || err}`, 'error');

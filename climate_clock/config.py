@@ -7,31 +7,6 @@ from pathlib import Path
 
 GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
 ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
-
-# 同源转发（浏览器探测到直连 Open-Meteo 不通时启用）：
-# 页面把请求发到自己的站点 /api/om/{archive|geocode}，由 EdgeOne 边缘函数转发到上面
-# 两个地址（见 web/edge-functions/api/om/[target].js）。默认空串 = 不启用，行为与以前一致。
-# 浏览器桥接通过 set_proxy() 运行期设置；命令行可用环境变量 CLIMATE_OM_PROXY 指定绝对地址。
-_RUNTIME_PROXY = {"base": "", "first": False}
-
-
-def _runtime_proxy_base() -> str:
-    return _RUNTIME_PROXY["base"]
-
-
-def _runtime_proxy_first() -> bool:
-    return _RUNTIME_PROXY["first"]
-
-
-def set_proxy(proxy_base: str = "", proxy_first: bool = False) -> None:
-    """设置运行期同源转发（影响之后新建的所有 Settings）。
-
-    proxy_base 形如 ``/api/om``（浏览器，相对路径）或 ``https://站点/api/om``（命令行）。
-    proxy_first=True 表示先走转发、转发失败才试直连；False 表示直连优先、转发兜底。
-    """
-    base = (proxy_base or "").strip().rstrip("/")
-    _RUNTIME_PROXY["base"] = base
-    _RUNTIME_PROXY["first"] = bool(base) and bool(proxy_first)
 # NOAA GHCN-Daily 日均摘要（宽表 CSV，可直接按日期范围取单站数据）
 STATION_URL = "https://www.ncei.noaa.gov/access/services/data/v1"
 STATION_DATASET = "daily-summaries"
@@ -121,9 +96,6 @@ class Settings:
     station_tail_bytes: int = STATION_TAIL_BYTES
     station_mirror_timeout: float = STATION_MIRROR_TIMEOUT
     user_agent: str = "climate-clock/2.0 (educational; Open-Meteo non-commercial)"
-    # 同源转发前缀（空 = 只用直连）与优先级（True = 转发优先）
-    proxy_base: str = field(default_factory=_runtime_proxy_base)
-    proxy_first: bool = field(default_factory=_runtime_proxy_first)
     timeout: float = 30.0
     retries: int = 2
     backoff: float = 0.6
@@ -134,18 +106,12 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
-        proxy_base = os.environ.get("CLIMATE_OM_PROXY", "").strip().rstrip("/")
-        proxy_first = os.environ.get("CLIMATE_OM_PROXY_FIRST", "").strip().lower() in (
-            "1", "true", "yes", "on")
         return cls(
             timeout=_env_float("CLIMATE_TIMEOUT", cls.timeout),
             retries=_env_int("CLIMATE_RETRIES", cls.retries),
             backoff=_env_float("CLIMATE_BACKOFF", cls.backoff),
             cache_ttl=_env_int("CLIMATE_CACHE_TTL", cls.cache_ttl),
             cache_dir=default_cache_dir(),
-            # 命令行默认不启用转发；CLIMATE_OM_PROXY=https://站点/api/om 可指定
-            proxy_base=proxy_base or "",
-            proxy_first=bool(proxy_base) and proxy_first,
             # 置空（CLIMATE_STATION_MIRROR=）可关掉镜像回退
             station_mirror_url=os.environ.get("CLIMATE_STATION_MIRROR",
                                               cls.station_mirror_url),

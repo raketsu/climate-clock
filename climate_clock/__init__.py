@@ -4,7 +4,7 @@
 网页界面（streamlit）与 matplotlib 图表为可选依赖。
 """
 
-__version__ = "2.15.0"
+__version__ = "2.14.0"
 
 from .models import ClimateNormals, DailySeries, Location, MonthNormal, WalterMetrics
 
